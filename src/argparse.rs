@@ -34,9 +34,26 @@
 //!   every letter is a boolean flag; `--flag=true|false` also works
 //! - `--some-name` and `--some_name` both address the flag `some_name`
 //! - `--` ends option parsing; everything after it is positional
-//! - a value that starts with `-` is only taken for an `integer` /
-//!   `number` flag when it parses as one (`--offset -3`); a string flag
-//!   given `--name --other` raises instead of swallowing the next option
+//! - an option that takes a value takes the next argv element, whatever
+//!   its first character (`--order-by -stats.pass_rate`, `--offset -3`)
+//!
+//! # Where a value comes from
+//!
+//! An option that requires a value consumes the element after it
+//! unconditionally, the convention POSIX `getopt(3)` and Go's `flag`
+//! follow — glibc puts it as "regardless of whether that argument is the
+//! correctly specified option argument or simply the next option", and
+//! shows `prog -n -1`.  So `--order-by -stats.pass_rate` and
+//! `--order-by=-stats.pass_rate` parse alike, which the widespread
+//! `-field` = descending spelling needs.  clap 4's stricter default —
+//! refuse a hyphen-leading token, on the chance the value was forgotten
+//! — is deliberately not copied: `--opt=value` already walks past that
+//! check, so it would guard one spelling and not the other, at the price
+//! of values a user legitimately types.  Only the end of argv leaves an
+//! option without a value, and that is the one case `expects a value`
+//! reports; a hyphen-leading token given to a numeric option reaches the
+//! converter and comes back as the type error it is (`--port expects an
+//! integer, got "-x"`).
 //!
 //! # Results
 //!
@@ -307,20 +324,6 @@ fn convert(lua: &Lua, kind: Kind, raw: &str, what: &str) -> LuaResult<LuaValue> 
     })
 }
 
-/// Can `token` be taken as the value of a flag of this kind?  A token
-/// that starts with `-` is only a value when the flag is numeric and the
-/// token parses as a number.
-fn takes_as_value(kind: Kind, token: &str) -> bool {
-    if !token.starts_with('-') || token == "-" {
-        return true;
-    }
-    match kind {
-        Kind::Integer => token.parse::<i64>().is_ok(),
-        Kind::Number => token.parse::<f64>().is_ok(),
-        _ => false,
-    }
-}
-
 // ─── Parse ────────────────────────────────────────────
 
 struct Parsed {
@@ -398,16 +401,16 @@ fn parse_argv(lua: &Lua, spec: &Spec, argv: &[String]) -> LuaResult<Parsed> {
             let value = match (flag.kind, inline) {
                 (Kind::Boolean, None) => LuaValue::Boolean(true),
                 (kind, Some(v)) => convert(lua, kind, v, &what)?,
-                (kind, None) => {
-                    let next = argv.get(i).map(String::as_str);
-                    match next {
-                        Some(v) if takes_as_value(kind, v) => {
-                            i += 1;
-                            convert(lua, kind, v, &what)?
-                        }
-                        _ => return Err(err(format!("{what} expects a value"))),
+                // getopt's rule (see the module doc): the next element is
+                // the value whatever it looks like, so only running out of
+                // argv leaves the option without one.
+                (kind, None) => match argv.get(i) {
+                    Some(v) => {
+                        i += 1;
+                        convert(lua, kind, v, &what)?
                     }
-                }
+                    None => return Err(err(format!("{what} expects a value"))),
+                },
             };
             out.set(lua, flag, value)?;
             continue;
@@ -432,12 +435,13 @@ fn parse_argv(lua: &Lua, spec: &Spec, argv: &[String]) -> LuaResult<Parsed> {
             let value = if !attached.is_empty() {
                 convert(lua, flag.kind, attached, &what)?
             } else {
-                match argv.get(i).map(String::as_str) {
-                    Some(v) if takes_as_value(flag.kind, v) => {
+                // Same rule as the long form above.
+                match argv.get(i) {
+                    Some(v) => {
                         i += 1;
                         convert(lua, flag.kind, v, &what)?
                     }
-                    _ => return Err(err(format!("{what} expects a value"))),
+                    None => return Err(err(format!("{what} expects a value"))),
                 }
             };
             out.set(lua, flag, value)?;
@@ -744,6 +748,34 @@ mod tests {
         assert_eq!(s, r#"{ -1, { "--not-a-flag", "-v" } }"#);
     }
 
+    /// The report behind this: `--order-by -stats.pass_rate` has to mean
+    /// what `--order-by=-stats.pass_rate` means (ynishi/htl#270).
+    #[test]
+    fn a_hyphen_leading_value_is_taken_and_equals_the_inline_form() {
+        let spaced = ok(r#"
+            local r = argparse.parse({ "--name", "-stats.pass_rate", "find" }, spec)
+            return std.pretty.dump(r, { indent = 0 })
+        "#);
+        let inline = ok(r#"
+            local r = argparse.parse({ "--name=-stats.pass_rate", "find" }, spec)
+            return std.pretty.dump(r, { indent = 0 })
+        "#);
+        assert_eq!(spaced, inline);
+        assert_eq!(
+            spaced,
+            r#"{ args = { command = "find", files = {} }, opts = { include = {}, name = "-stats.pass_rate", port = 8080 }, rest = {} }"#
+        );
+    }
+
+    #[test]
+    fn a_short_option_takes_a_hyphen_leading_value_too() {
+        let s = ok(r#"
+            local r = argparse.parse({ "-n", "-x", "c" }, spec)
+            return r.opts.name
+        "#);
+        assert_eq!(s, "-x");
+    }
+
     #[test]
     fn errors_name_the_problem() {
         let cases: &[(&str, &str)] = &[
@@ -763,8 +795,15 @@ mod tests {
                 r#"argparse.parse({ "-n", "x", "--port", "c" }, spec)"#,
                 "--port expects an integer, got \"c\"",
             ),
+            // A hyphen-leading token is the value now, so a numeric flag
+            // reports the type error rather than a missing value.
             (
-                r#"argparse.parse({ "-n", "--json", "c" }, spec)"#,
+                r#"argparse.parse({ "-n", "x", "--port", "-x", "c" }, spec)"#,
+                "--port expects an integer, got \"-x\"",
+            ),
+            // What is left of "expects a value": the option is last.
+            (
+                r#"argparse.parse({ "c", "-n" }, spec)"#,
                 "-n expects a value",
             ),
             (

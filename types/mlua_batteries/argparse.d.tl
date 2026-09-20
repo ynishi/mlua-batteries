@@ -3,6 +3,9 @@
 -- Accepts --name value / --name=value / -n value / -nvalue, boolean
 -- --flag / --no-flag / bundled -vq, and `--` to end option parsing.
 -- `--some-name` and `--some_name` both address the flag `some_name`.
+-- An option that takes a value takes the next argument whatever its
+-- first character (`--order-by -stats.pass_rate`), the way getopt(3) and
+-- Go's flag do; only the end of argv leaves it without one.
 -- Raises (prefix "argparse:") on an unknown option, a wrong-typed value,
 -- a missing required flag or positional, a surplus positional, or a
 -- malformed spec.

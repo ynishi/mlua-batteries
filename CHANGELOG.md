@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `argparse`: an option that takes a value now takes the next argv
+  element whatever its first character, so `--order-by -stats.pass_rate`
+  parses the same as `--order-by=-stats.pass_rate` instead of raising
+  "--order-by expects a value" — the `-field` = descending spelling was
+  unusable in its spaced form. This is the POSIX `getopt(3)` / Go `flag`
+  rule; clap 4's stricter default was not copied, because the `=` form
+  already bypassed the check it makes. `--` still ends option parsing,
+  booleans still take no value, and `expects a value` is raised only
+  when the option is the last token. A hyphen-leading token given to an
+  `integer` / `number` flag reaches the converter, so `--port -x`
+  reports `--port expects an integer, got "-x"` rather than a missing
+  value (`--port -1` is unchanged). Reported in ynishi/htl#270.
+
 ## [0.7.2] - 2026-09-12
 
 Declarations only; no Lua or Rust API change.
