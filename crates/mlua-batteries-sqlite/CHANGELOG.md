@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
+Current track: `rusqlite 0.43` / `libsqlite3-sys 0.40`.
+
+New track only. The Rust API, the Lua API and the feature set are unchanged
+from 0.8.1.
+
+### Changed
+
+- `rusqlite` dependency from `0.40` to `0.43`, which brings `libsqlite3-sys`
+  from `0.38` to `0.40`. Every rusqlite-dependent crate in one
+  build graph has to move at once, because `libsqlite3-sys` declares
+  `links = "sqlite3"`.
+- `mlua-batteries-sqlite` 0.9.0 and `mlua-batteries-sqlite-isle` 0.8.0 sit on
+  the same rusqlite 0.43 cluster, so a host may link both.
+- **The MSRV of this crate is 1.89**, which `rusqlite` 0.43 declares.
+  `mlua-batteries` itself stays at 1.88.
+
+### Security
+
+- **The bundled SQLite is no longer one affected by RUSTSEC-2026-0459**
+  (CVE-2026-119375): opening a database together with a `-wal` file of a
+  different page size could return uninitialized page-cache memory. It is
+  fixed in 3.54.0; the 0.40 track bundles 3.53.2 and the 0.43 track bundles
+  3.54.1. Hosts staying on an older line should link a system SQLite of 3.54.0
+  or newer with `default-features = false`.
+
 ## [0.8.1] - 2026-09-11
 
 ### Changed

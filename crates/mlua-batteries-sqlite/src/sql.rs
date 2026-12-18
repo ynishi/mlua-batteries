@@ -311,7 +311,7 @@ fn run_query(
 ) -> Result<Vec<Map<String, serde_json::Value>>, String> {
     let mut stmt = conn.prepare(sql).map_err(|e| format!("sql error: {e}"))?;
 
-    let col_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let col_names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
 
     let mut rows = stmt
         .query(rusqlite::params_from_iter(params.iter()))
